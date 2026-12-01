@@ -1,11 +1,15 @@
 export const TIMES = ["afternoon", "evening", "full day"] as const;
 export const BUDGETS = ["under $25", "under $50", "flexible"] as const;
 export const VIBES = ["history", "art", "absurd", "quiet", "food", "night", "luxury-on-a-budget", "solo"] as const;
+export const REGIONS = ["downtown", "uptown", "brooklyn", "queens", "bronx", "staten_island"] as const;
+export type Region = typeof REGIONS[number];
+export type Vibe = typeof VIBES[number];
+export type Daypart = "daytime" | "evening" | "other";
 
 export type GenerationInput = {
   time: typeof TIMES[number];
   budget: typeof BUDGETS[number];
-  vibes: typeof VIBES[number][];
+  vibes: Vibe[];
   wild_idea: string;
 };
 export type PhotoCandidate = {

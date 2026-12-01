@@ -117,7 +117,7 @@ async function backend({ signedIn = true, responses = [JSON.stringify(output())]
       events.push('getUser'); return { data: { user: signedIn ? { id: uid } : null }, error: null };
     } } }) },
     '@supabase/supabase-js': { createClient: () => { events.push('privileged'); return db; } },
-    '../ai/gemini': { configuredModel: () => 'isolated-model', generateJourneyText: async (_system,_prompt,_model,_signal,callbacks) => {
+    '../ai/gemini': { configuredModel: () => 'isolated-model', configuredFallbackModel: () => 'isolated-fallback', generateJourneyText: async (_system,_prompt,_model,_signal,callbacks) => {
       callbacks?.onModelUsed?.(fallbackModel?"isolated-fallback":"isolated-model");
       events.push('model'); const raw = responses[Math.min(modelCalls++, responses.length - 1)];
       if (raw instanceof Error) throw raw;
@@ -170,6 +170,25 @@ test('hero filmstrip selects at most twelve published covers by net votes, indep
   assert.ok(feed.filmstrip.every(j=>j.status==='published'&&j.cover_image?.url));
   const small=await backend();small.rows.journeys.find(j=>j.id===publishedId).cover_image=image;
   assert.deepEqual(Array.from((await small.api.getDiscoverJourneys()).filmstrip,j=>j.id),[publishedId]);
+});
+
+test('Discover filters and counts the full published set before taking the 50 visible journeys', async () => {
+  const b = await backend();
+  for (let i = 0; i < 503; i++) {
+    b.rows.journeys.push({ id: `row-${i}`, status: 'published', published_at: '2026-10-12',
+      regions: ['brooklyn'], vibes: ['art'], budget_max: 20, daypart: 'daytime' });
+  }
+  Object.assign(b.rows.journeys.find(journey => journey.id === publishedId), {
+    published_at: '2026-10-11', regions: ['queens'], vibes: ['art'], budget_max: 20, daypart: 'daytime',
+  });
+  const base = { area: [], vibe: ['art'], budget: 20, time: 'daytime' };
+  const unscoped = await b.api.getDiscoverJourneys('new', base);
+  assert.equal(unscoped.total, 504);
+  assert.equal(unscoped.journeys.length, 50);
+  const queens = await b.api.getDiscoverJourneys('new', { ...base, area: ['queens'] });
+  assert.deepEqual(Array.from(queens.journeys, journey => journey.id), [publishedId]);
+  assert.equal(queens.facets.area.brooklyn, 503);
+  assert.equal(queens.facets.area.queens, 1);
 });
 
 test('quota and Your journeys only read the authenticated user; draft vote totals remain private',async()=>{
@@ -235,6 +254,10 @@ test('validation correction shares one quota reservation, retains prior output, 
   assert.equal(save.args.p_journey.status, undefined, 'caller cannot choose published status');
   assert.equal(save.args.p_journey.cover_image, null);
   assert.equal(save.args.p_journey.stops.length, 5);
+  assert.deepEqual(Array.from(save.args.p_journey.regions), ['downtown']);
+  assert.equal(save.args.p_journey.budget_max, 20);
+  assert.equal(save.args.p_journey.daypart, 'daytime');
+  assert.deepEqual(Array.from(save.args.p_journey.vibes), input.vibes);
   assert.equal(b.rows.generation_runs.at(-1).status, 'success');
   assert.ok(reservations[0].args.p_system_prompt.includes('EDITORIAL JSON EXAMPLES'));
 });

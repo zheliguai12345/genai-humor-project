@@ -9,6 +9,9 @@ import { searchJourneyImages, trackPublishedPhoto } from "../ai/unsplash";
 import { JourneyAccessError, JourneyAuthError, JourneyInputError, JourneyOutputError, JourneyServiceError,
   validateId, validateInput, validateOutput, validateSelections } from "../journeys/validation";
 import type { GenerationRun, Journey, JourneyStop, GenerationProgress } from "../journeys/types";
+import { filterDiscoverJourneys, noFilters, type DiscoverFilters, type DiscoverMetadata, type DiscoverSort } from "../journeys/discover-filters";
+import { deriveDiscoverMetadata } from "../journeys/discover-metadata";
+import { resolveDiscoverVibes } from "../journeys/discover-vibes";
 import { quotaWindow, resetLabel, type GenerationQuota, type JourneySummary, type VoteCounts } from "../journeys/presentation";
 
 // Never export a general privileged client. Public reads have a fixed published filter;
@@ -129,7 +132,7 @@ export async function getOwnJourneyVotes(ids: string[]): Promise<Record<string, 
   return Object.fromEntries(data.map(row => [row.journey_id, row.value]));
 }
 
-export async function getDiscoverJourneys(sort: "top" | "new" = "top") {
+export async function getDiscoverJourneys(sort: DiscoverSort = "top", filters: DiscoverFilters = noFilters) {
   const client = journeyClient();
   const counts: Record<string, VoteCounts> = {};
   for (let offset = 0; ; offset += 500) {
@@ -143,13 +146,15 @@ export async function getDiscoverJourneys(sort: "top" | "new" = "top") {
     }
     if (data.length < 500) break;
   }
-  const published: JourneySummary[] = [];
+  const published: (JourneySummary & DiscoverMetadata)[] = [];
   // Rank the complete published set, rather than only the most recent API page.
   for (let offset = 0; ; offset += 500) {
-    const { data, error } = await client.from("journeys").select(`${JOURNEY_FIELDS},journey_stops(count)`)
+    const { data, error } = await client.from("journeys").select(`${JOURNEY_FIELDS},regions,budget_max,daypart,vibes,journey_stops(count)`)
       .eq("status", "published").order("published_at", { ascending: false }).order("id").range(offset, offset + 499);
     if (error) throw new JourneyServiceError("Unable to load published journeys.");
-    for (const { journey_stops, ...journey } of data) published.push({ ...journey, stop_count: journey_stops?.[0]?.count ?? 0 } as JourneySummary);
+    for (const { journey_stops, ...journey } of data) {
+      published.push({ ...journey, stop_count: journey_stops?.[0]?.count ?? 0 } as JourneySummary & DiscoverMetadata);
+    }
     if (data.length < 500) break;
   }
   const score = (id: string) => (counts[id]?.up ?? 0) - (counts[id]?.down ?? 0);
@@ -158,7 +163,8 @@ export async function getDiscoverJourneys(sort: "top" | "new" = "top") {
   const filmstrip = [...published].filter(journey => journey.status === "published" && journey.cover_image?.url)
     .sort((a, b) => score(b.id) - score(a.id) || (b.published_at ?? "").localeCompare(a.published_at ?? "") || a.id.localeCompare(b.id))
     .slice(0, 12);
-  return { journeys: published.slice(0, 50), counts, filmstrip };
+  const { matching, facets } = filterDiscoverJourneys(published, filters);
+  return { journeys: matching.slice(0, 50), total: matching.length, facets, counts, filmstrip };
 }
 
 export async function generateJourney(inputValue: unknown, progress?: (event: GenerationProgress) => void, requestSignal?: AbortSignal) {
@@ -167,6 +173,8 @@ export async function generateJourney(inputValue: unknown, progress?: (event: Ge
   const model = configuredModel();
   const client = journeyClient();
   const signal = AbortSignal.any([AbortSignal.timeout(90_000), ...(requestSignal ? [requestSignal] : [])]);
+  // Leave time for the atomic save if optional classification exhausts its allowance.
+  const classificationSignal = AbortSignal.any([signal, AbortSignal.timeout(78_000)]);
   const telemetry = generationTelemetry();
   let correction: string | undefined;
   let actualModel = model;
@@ -209,6 +217,8 @@ export async function generateJourney(inputValue: unknown, progress?: (event: Ge
       progress?.({ stage: "validation", attempt: attempt + 1 });
       const generated = await telemetry.measure("validation", attempt + 1, () => validateOutput(raw!));
       const { cover_image_query, stops: generatedStops, ...copy } = generated;
+      const metadata = deriveDiscoverMetadata(generated);
+      const classification = resolveDiscoverVibes(generated, input.vibes, classificationSignal);
       // Share a provider lookup only when its query and geographic fallbacks match.
       // Keep an observation for every position that used the shared result.
       const slots = [{ query: cover_image_query, stopArea: undefined },
@@ -236,8 +246,9 @@ export async function generateJourney(inputValue: unknown, progress?: (event: Ge
         }, { stopArea, journeyArea: generated.area });
         for (const position of positions) images.set(position, image);
       })));
+      const { vibes } = await classification;
       signal.throwIfAborted();
-      const journey = { ...copy, cover_image: images.get(0) ?? null,
+      const journey = { ...copy, ...metadata.fields, vibes, cover_image: images.get(0) ?? null,
         stops: generatedStops.map(({ image_query, image_area, ...stop }, index) => {
           void image_query;
           void image_area;

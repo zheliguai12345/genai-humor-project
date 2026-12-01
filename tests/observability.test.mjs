@@ -38,17 +38,17 @@ test('generation commits before draining slow observations and records all calls
  const rows=[],telemetry=[],photoQueries=[];let runUpdates=0;let releaseLogs; const logsReady=new Promise(resolve=>{releaseLogs=resolve;});
  const run='11111111-1111-4111-8111-111111111111',journey='22222222-2222-4222-8222-222222222222';
  const client={from(table){const q={insert(row){rows.push({table,...row});return q;},update(){if(table==='generation_runs')runUpdates++;return q;},eq(){return q;},is(){return q;},abortSignal(){return q;},then(resolve){if(table==='llm_responses'||table==='image_searches')logsReady.then(()=>resolve({error:null}));else resolve({error:null});}};return q;},rpc(name){if(name==='save_generated_journey')releaseLogs();const p=Promise.resolve({data:name==='reserve_journey_generation'?run:journey,error:null});p.abortSignal=()=>p;return p;}};
- const generated={cover_image_query:'cover query New York',stops:[{image_query:'stop one New York'},{image_query:'stop two New York'},{image_query:'stop two New York'}]};
+ const generated={area:'Chinatown',budget_label:'Under $25',cover_image_query:'cover query New York',stops:[{image_query:'stop one New York'},{image_query:'stop two New York'},{image_query:'stop two New York'}]};
  const validation=await moduleLoader('utils/journeys/validation.ts');
  const api=await moduleLoader('utils/supabase/journeys.ts',{
   console:{info:(...args)=>telemetry.push(args),warn(){}},
   './server':{createClient:async()=>({auth:{getUser:async()=>({data:{user:{id:'user'}},error:null})}})},
   '@supabase/supabase-js':{createClient:()=>client},
-  '../ai/gemini':{configuredModel:()=> 'primary',generateJourneyText:async(_system,prompt,_model,_signal,callbacks)=>{await callbacks.onTiming({model:'primary',provider_attempt:1,outcome:'error',response_output:null,status:503,error_message:'Provider request failed.',is_fallback:false,duration_ms:10,created_at:new Date().toISOString()});await callbacks.onTiming({model:'fallback',provider_attempt:2,outcome:'success',response_output:'private output',error_message:null,is_fallback:true,duration_ms:20,created_at:new Date().toISOString()});assert.ok(prompt);return 'private output';}},
+  '../ai/gemini':{configuredModel:()=> 'primary',configuredFallbackModel:()=> 'fallback',generateJourneyText:async(_system,prompt,_model,_signal,callbacks)=>{await callbacks.onTiming({model:'primary',provider_attempt:1,outcome:'error',response_output:null,status:503,error_message:'Provider request failed.',is_fallback:false,duration_ms:10,created_at:new Date().toISOString()});await callbacks.onTiming({model:'fallback',provider_attempt:2,outcome:'success',response_output:'private output',error_message:null,is_fallback:true,duration_ms:20,created_at:new Date().toISOString()});assert.ok(prompt);return 'private output';}},
   '../journeys/validation':{...validation,validateInput:x=>x,validateOutput:()=>generated,JourneyOutputError:class extends Error{},JourneyServiceError:class extends Error{}},
   '../ai/unsplash':{searchJourneyImages:async(query,_signal,report)=>{photoQueries.push(query);await report({query,search:'initial',outcome:'found',result_count:3,http_status:200,rate_limit:50,rate_remaining:47,duration_ms:5,created_at:new Date().toISOString()});return null;},trackPublishedPhoto(){}},
  });
- assert.equal((await api.generateJourney({time:'afternoon'})).journey_id,journey);
+ assert.equal((await api.generateJourney({time:'afternoon',vibes:['history']})).journey_id,journey);
  const llm=rows.filter(r=>r.table==='llm_responses'),images=rows.filter(r=>r.table==='image_searches');
  assert.equal(llm.length,2);assert.equal(llm[0].generation_run_id,run);assert.equal(llm[0].validation_attempt,1);assert.equal(llm[1].is_fallback,true);assert.equal(llm[1].response_output,'private output');assert.equal(llm[1].system_prompt_hash.length,64);
  assert.deepEqual(images.map(r=>r.position),[0,1,2,3]);assert.equal(photoQueries.length,3,'duplicate queries with the same fallbacks share one provider lookup');assert.equal(runUpdates,1);
@@ -63,7 +63,7 @@ test('publication tracking rows link both run and journey; a logging outage neve
   const api=await moduleLoader('utils/supabase/journeys.ts',{
    './server':{createClient:async()=>({auth:{getUser:async()=>({data:{user:{id:'owner'}},error:null})}})},
    '@supabase/supabase-js':{createClient:()=>client},
-   '../ai/gemini':{configuredModel(){},generateJourneyText(){}},
+   '../ai/gemini':{configuredModel(){},configuredFallbackModel(){},generateJourneyText(){}},
    '../ai/unsplash':{searchJourneyImages(){},trackPublishedPhoto:async(_url,report)=>report({query:'Published photo download tracking',search:'publish_tracking',outcome:'found',result_count:null,http_status:200,rate_limit:50,rate_remaining:42,duration_ms:30,created_at:new Date().toISOString()})},
   });
   assert.equal((await api.publishJourney(id,[0,1,2,3].map(position=>({position,candidate_index:0})))).journey_id,id);

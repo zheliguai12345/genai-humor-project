@@ -24,7 +24,8 @@ function pause(milliseconds: number, signal: AbortSignal) {
     signal.addEventListener("abort", cancel, { once: true });
   });
 }
-export async function generateJourneyText(systemPrompt: string, userPrompt: string, model: string, signal: AbortSignal, callbacks: Callbacks = {}) {
+export async function generateJourneyText(systemPrompt: string, userPrompt: string, model: string, signal: AbortSignal, callbacks: Callbacks = {},
+  output: { schema: object; maxTokens: number; recoverProvider?: boolean } = { schema: JOURNEY_SCHEMA, maxTokens: 8192 }) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new JourneyServiceError("Journey generation is not configured.");
   // Explicitly bounded provider recovery; SDK transport retries remain disabled.
@@ -41,8 +42,8 @@ export async function generateJourneyText(systemPrompt: string, userPrompt: stri
     const callSignal = AbortSignal.any([signal, AbortSignal.timeout(actualModel === model ? 60_000 : 12_000)]);
     try {
       const response = await ai.models.generateContent({ model: actualModel, contents: userPrompt,
-        config: { systemInstruction: systemPrompt, responseMimeType: "application/json", responseJsonSchema: JOURNEY_SCHEMA,
-          maxOutputTokens: 8192, abortSignal: callSignal,
+        config: { systemInstruction: systemPrompt, responseMimeType: "application/json", responseJsonSchema: output.schema,
+          maxOutputTokens: output.maxTokens, abortSignal: callSignal,
           thinkingConfig: { thinkingLevel: actualModel === "gemini-3.5-flash-lite" ? ThinkingLevel.MINIMAL : ThinkingLevel.LOW } },
       });
       await report({ model: actualModel, provider_attempt, duration_ms: Date.now() - started, outcome: "success", response_output: response.text ?? "", error_message: null, is_fallback, created_at: new Date(started).toISOString() });
@@ -58,7 +59,7 @@ export async function generateJourneyText(systemPrompt: string, userPrompt: stri
   }
   let response = await call(model);
   if ("text" in response) return response.text!;
-  if (!response.retryable) throw response.error;
+  if (!response.retryable || output.recoverProvider === false) throw response.error;
   callbacks.onProgress?.("provider_retry");
   await pause(2_000, signal);
   response = await call(model);
