@@ -33,23 +33,29 @@ test("daypart uses the first stop and puts 5 PM in the evening", () => {
     stops: [{ time_label: "1650s" }, { time_label: "6:00 PM" }] }).fields.daypart, "other");
 });
 
-test("Gemini labels must be a JSON array with 1–3 distinct known interests", () => {
-  assert.deepEqual(plain(metadata.parseVibeLabels('["history","food","solo"]')), ["history", "food", "solo"]);
-  for (const raw of ['[]', '["art","adventure"]', '["food","food"]', '["art","food","quiet","night"]', '["Art"]', '[null]', '{}', 'food']) {
-    assert.equal(metadata.parseVibeLabels(raw), null, raw);
+test("Gemini labels must contain 1–2 distinct known interests in model order", () => {
+  assert.deepEqual(plain(metadata.parseVibeLabels(["history", "food"])), ["history", "food"]);
+  for (const invalid of [[], ["art", "adventure"], ["food", "food"], ["art", "food", "quiet"], ["Art"], [null], {}, "food"]) {
+    assert.equal(metadata.parseVibeLabels(invalid), null);
   }
 });
 
+const itinerary = {
+  title: "A quiet gallery", kicker: "Kicker", hook: "Hook", premise: "Premise", budget_label: "Under $20",
+  daypart: "daytime", stops: [{ title: "Visiting the gallery", place: "Gallery A", body: "Look closely at the sculpture.", time_label: "1 PM" }],
+};
+const classificationJson = vibes => JSON.stringify({ vibes, reason: "在画廊欣赏雕塑。" });
+
 test("classification prefers user input, retries once, and leaves invalid or unavailable labels empty", async () => {
   const inputs = [];
-  const results = ['["invalid"]', '["quiet","art"]', Error("offline"), '[]'];
+  const results = [classificationJson(["quiet", "art", "history"]), classificationJson(["quiet", "art"]), Error("offline"), '[]'];
   const { resolveDiscoverVibes } = await moduleLoader("utils/journeys/discover-vibes.ts", {
     "../ai/gemini": {
       configuredModel: () => "configured",
       configuredFallbackModel: () => "fallback",
       generateJourneyText: async (_system, prompt, model, _signal, _callbacks, output) => {
         assert.equal(model, inputs.length === 3 ? "fallback" : "configured");
-        assert.equal(output.schema.maxItems, 3);
+        assert.equal(output.schema.properties.vibes.maxItems, 2);
         inputs.push(prompt);
         const result = results.shift();
         if (result instanceof Error) throw result;
@@ -57,14 +63,54 @@ test("classification prefers user input, retries once, and leaves invalid or una
       },
     },
   });
-  const journey = { title: "A quiet gallery", kicker: "Kicker", hook: "Hook", premise: "Premise", stops: [{ title: "A gallery" }] };
-  assert.deepEqual(plain(await resolveDiscoverVibes(journey, ["food"])), { vibes: ["food"], source: "user input", failed: false });
+  const userVibes = ["food", "night", "history"];
+  const userResult = await resolveDiscoverVibes(itinerary, userVibes);
+  assert.deepEqual(plain(userResult.vibes), userVibes);
+  assert.equal(userResult.source, "user input");
   assert.equal(inputs.length, 0);
-  assert.deepEqual(plain(await resolveDiscoverVibes(journey, [])), { vibes: ["quiet", "art"], source: "Gemini", failed: false });
-  assert.match(inputs[0], /A gallery/);
-  assert.match(inputs[1], /valid JSON array/);
-  assert.deepEqual(plain(await resolveDiscoverVibes(journey)), { vibes: [], source: "Gemini", failed: true });
+  assert.deepEqual(plain(await resolveDiscoverVibes(itinerary, [])),
+    { vibes: ["quiet", "art"], source: "Gemini", failed: false, reason: "在画廊欣赏雕塑。" });
+  const sent = JSON.parse(inputs[0]);
+  assert.deepEqual(sent.stops, itinerary.stops);
+  assert.equal(sent.daypart, "daytime");
+  assert.match(inputs[1], /allowed tags/);
+  const unavailable = await resolveDiscoverVibes(itinerary);
+  assert.deepEqual(plain(unavailable.vibes), []);
+  assert.equal(unavailable.failed, true);
   assert.equal(inputs.length, 4);
+});
+
+test("AI classification excludes night from daytime schema and rejects it even if returned", async () => {
+  const calls = [];
+  const { resolveDiscoverVibes } = await moduleLoader("utils/journeys/discover-vibes.ts", {
+    "../ai/gemini": {
+      configuredModel: () => "configured",
+      configuredFallbackModel: () => "fallback",
+      generateJourneyText: async (_system, _prompt, _model, _signal, _callbacks, output) => {
+        calls.push(output.schema.properties.vibes.items.enum.includes("night"));
+        return classificationJson(["night", "art"]);
+      },
+    },
+  });
+  const daytime = await resolveDiscoverVibes(itinerary, []);
+  assert.deepEqual(plain(daytime.vibes), []);
+  assert.equal(daytime.failed, true);
+  const evening = await resolveDiscoverVibes({ ...itinerary, daypart: "evening" }, []);
+  assert.deepEqual(plain(evening.vibes), ["night", "art"]);
+  assert.deepEqual(calls, [false, false, true]);
+});
+
+test("AI classification can explicitly report that none of the interests applies", async () => {
+  const { resolveDiscoverVibes } = await moduleLoader("utils/journeys/discover-vibes.ts", {
+    "../ai/gemini": {
+      configuredModel: () => "configured",
+      configuredFallbackModel: () => "fallback",
+      generateJourneyText: async () => JSON.stringify({ vibes: null, reason: "路线的重点是体验城市的多种感官刺激。" }),
+    },
+  });
+  assert.deepEqual(plain(await resolveDiscoverVibes(itinerary, [])), {
+    vibes: [], reason: "路线的重点是体验城市的多种感官刺激。", source: "Gemini", failed: false,
+  });
 });
 
 const journeys = [

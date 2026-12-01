@@ -218,7 +218,7 @@ export async function generateJourney(inputValue: unknown, progress?: (event: Ge
       const generated = await telemetry.measure("validation", attempt + 1, () => validateOutput(raw!));
       const { cover_image_query, stops: generatedStops, ...copy } = generated;
       const metadata = deriveDiscoverMetadata(generated);
-      const classification = resolveDiscoverVibes(generated, input.vibes, classificationSignal);
+      const classification = resolveDiscoverVibes({ ...generated, daypart: metadata.fields.daypart }, input.vibes, classificationSignal);
       // Share a provider lookup only when its query and geographic fallbacks match.
       // Keep an observation for every position that used the shared result.
       const slots = [{ query: cover_image_query, stopArea: undefined },

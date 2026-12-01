@@ -86,10 +86,8 @@ export function parseDaypart(label: string): Daypart {
   return "other";
 }
 
-export function parseVibeLabels(raw: string): Vibe[] | null {
-  let value: unknown;
-  try { value = JSON.parse(raw); } catch { return null; }
-  if (!Array.isArray(value) || value.length < 1 || value.length > 3
+export function parseVibeLabels(value: unknown): Vibe[] | null {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 2
     || new Set(value).size !== value.length || !value.every(vibe => VIBES.includes(vibe))) return null;
   return value;
 }

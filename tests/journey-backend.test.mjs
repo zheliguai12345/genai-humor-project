@@ -262,6 +262,20 @@ test('validation correction shares one quota reservation, retains prior output, 
   assert.ok(reservations[0].args.p_system_prompt.includes('EDITORIAL JSON EXAMPLES'));
 });
 
+test('a new daytime journey without user tags retries classification and saves only eligible interests', async () => {
+  const reason = "沿路观察可见的公共艺术。";
+  const b = await backend({ responses: [
+    JSON.stringify(output()),
+    JSON.stringify({ vibes: ["night", "art"], reason }),
+    JSON.stringify({ vibes: ["art"], reason }),
+  ] });
+  assert.equal((await b.api.generateJourney({ ...input, vibes: [] })).journey_id, draftId);
+  assert.equal(b.calls(), 3);
+  const save = b.events.find(event => event.rpc === "save_generated_journey");
+  assert.equal(save.args.p_journey.daypart, "daytime");
+  assert.deepEqual(Array.from(save.args.p_journey.vibes), ["art"]);
+});
+
 test('persistent invalid output stops after two corrections; exhausted provider failures do not restart generation or expose details', async () => {
   const invalid = await backend({ responses: ['{}'] });
   await assert.rejects(invalid.api.generateJourney(input), /different idea/);
