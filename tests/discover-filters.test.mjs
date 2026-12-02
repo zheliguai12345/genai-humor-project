@@ -46,6 +46,36 @@ const itinerary = {
 };
 const classificationJson = vibes => JSON.stringify({ vibes, reason: "在画廊欣赏雕塑。" });
 
+test("absurd prompt counts a visitor's role or fictional mission across most stops", async () => {
+  const roleJourney = {
+    ...itinerary,
+    premise: "You are taking a fictional seminar in the neighborhood.",
+    stops: [
+      { title: "Assigned reading", place: "Bookstore", body: "Browse for the seminar textbook.", time_label: "1 PM" },
+      { title: "Field lecture", place: "Plaza", body: "Watch the plaza as the seminar's second assignment.", time_label: "2 PM" },
+      { title: "Lunch break", place: "Cafe", body: "Order coffee.", time_label: "3 PM" },
+    ],
+  };
+  const { resolveDiscoverVibes } = await moduleLoader("utils/journeys/discover-vibes.ts", {
+    "../ai/gemini": {
+      configuredModel: () => "configured",
+      configuredFallbackModel: () => "fallback",
+      generateJourneyText: async (system, prompt) => {
+        const rule = system.split("\n").find(line => line.startsWith("- absurd:"));
+        assert.match(rule, /character to play or a fictional mission .* frames a majority of the stops/);
+        assert.match(rule, /Both narrative roleplay and explicitly assigned tasks qualify/);
+        assert.match(rule, /even when the physical activity is ordinary/);
+        assert.match(rule, /Do not infer a role from metaphorical stop names/);
+        const input = JSON.parse(prompt);
+        assert.equal(input.premise, roleJourney.premise);
+        assert.deepEqual(input.stops, roleJourney.stops);
+        return JSON.stringify({ vibes: ["absurd"], reason: "虚构课程的指定阅读和讲课任务覆盖三站中的两站。" });
+      },
+    },
+  });
+  assert.deepEqual(plain((await resolveDiscoverVibes(roleJourney, [])).vibes), ["absurd"]);
+});
+
 test("classification prefers user input, retries once, and leaves invalid or unavailable labels empty", async () => {
   const inputs = [];
   const results = [classificationJson(["quiet", "art", "history"]), classificationJson(["quiet", "art"]), Error("offline"), '[]'];

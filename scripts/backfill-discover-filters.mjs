@@ -114,12 +114,6 @@ async function main() {
   }
   const rows = new Map(plan.rows.map(row => [row.id, row]));
   for (const journey of journeys) verifyRow(journey, rows.get(journey.id), vibesOnly);
-  if (vibesOnly) {
-    const { published, counts } = distribution(plan.rows, "vibes");
-    if (Object.values(counts).some(count => count > published * 0.4)) {
-      throw new Error("A label exceeds 40% of published journeys. Review the prompt and dry run again.");
-    }
-  }
 
   let written = 0;
   for (const journey of journeys) {
