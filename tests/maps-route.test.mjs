@@ -156,6 +156,18 @@ test('both editorial journeys with verified anchors retain their complete previo
     assert.deepEqual(route.places, expected.map(query => `${query}, New York City`));
   }
 });
+test('Astoria by Neon Light retains the verified street intersection at the end of its existing route', () => {
+  const route = journeyRoute({ id: '79dd987d-7d6e-42b1-b389-017475ce3275', area: 'Astoria, Queens', stops: [
+    { position: 1, place: 'Broadway & 31st Street, Astoria' },
+    { position: 2, place: 'Lefkos Pyrgos, 22-85 31st St' },
+    { position: 3, place: '31st Street between 23rd Ave and Ditmars Blvd' },
+    { position: 4, place: 'Astoria - Ditmars Blvd Station Plaza, 31st St & 23rd Ave' },
+  ] });
+  assert.deepEqual(route.places, [
+    'Broadway & 31st Street, Astoria, New York City', '22-85 31st St, New York City',
+    '31st Street between 23rd Ave and Ditmars Blvd, New York City', '31st St & 23rd Ave, New York City',
+  ]);
+});
 test('missing embed key keeps the full route link and renders no iframe', async () => {
   const { RouteMap } = await moduleLoader('app/components/route-map.tsx', { 'react/jsx-runtime': jsx }, {});
   const html = renderToStaticMarkup(React.createElement(RouteMap, { journey }));

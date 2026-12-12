@@ -10,6 +10,7 @@ const routeAnchors: Record<string, Record<number, string>> = {
   "6403573b-eb79-4d9b-915a-fc188ca15133": {
     1: "Queens Blvd & 46th St, Queens", 3: "49th Ave & 21st St, Queens",
   },
+  "79dd987d-7d6e-42b1-b389-017475ce3275": { 4: "31st St & 23rd Ave" },
 };
 export function specificMapPlace(place: string): boolean {
   if (!place.trim() || /\b(any|anywhere|somewhere|successor|or)\b|on your way|look up|[\/|]/i.test(place)
