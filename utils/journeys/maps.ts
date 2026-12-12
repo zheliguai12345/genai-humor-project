@@ -17,7 +17,7 @@ export function specificMapPlace(place: string): boolean {
   return /\b(street|st|avenue|ave|road|rd|broadway|plaza|park|garden|bridge|tavern|museum|shop|store|grocery|cafe|café|library|station|terminal|hall|market)\b|\d/i.test(place)
     || /^[A-Z][\p{L}'’.-]+(?:\s+[A-Z][\p{L}'’.-]+)*$/u.test(place);
 }
-export function mapQuery(place: string, options: { preferAddress?: boolean } = {}): string {
+export function mapQuery(place: string, options: { preferAddress?: boolean; area?: string } = {}): string {
   const input = place.trim();
   const categoryStop = /^(Any|A)\s+/i.test(input);
   // Strip the entire generic venue prefix before splitting address segments.
@@ -26,18 +26,35 @@ export function mapQuery(place: string, options: { preferAddress?: boolean } = {
   const descriptive = /\b(looking|toward|towards|corner|stop|block)\b/i;
   const address = /\d|\b(street|st|avenue|ave|broadway|pl|place|plaza|park|road|rd|blvd|boulevard|way|drive|dr|lane|ln)\b|&/i;
   const neighborhood = /^[A-Z][\p{L}'’.-]+(?:\s+[A-Z][\p{L}'’.-]+)*$/u;
+  const borough = /^(Manhattan|Brooklyn|Queens|Bronx|The Bronx|Staten Island)$/i;
+  const street = /\b(street|st|avenue|ave|road|rd|boulevard|blvd|place|pl|lane|ln|drive|dr|broadway|way)\b/i;
+  const landmark = /\b(park|plaza|square|garden|bridge|promenade|arch|walkway|tramway)\b/i;
+  const area = options.area?.trim();
+  const areaNames = area?.split(",").map(name => name.trim().toLowerCase()).filter(Boolean) ?? [];
+  const isDistrict = (part: string) => neighborhood.test(part) && !street.test(part) && !descriptive.test(part);
+  const withArea = (query: string) => {
+    if (!area) return query;
+    const words = (value: string) => ` ${value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+    const queryWords = words(query);
+    const includesArea = areaNames.some(name => queryWords.includes(words(name)));
+    const streetTail = query.split(street).at(-1)?.trim() ?? "";
+    const namedTail = neighborhood.test(streetTail) && !/^(N|S|E|W|North|South|East|West)$/i.test(streetTail);
+    return includesArea || namedTail ? query : `${query}, ${area}`;
+  };
   if (!categoryStop && options.preferAddress !== false) {
-    const street = /\b(street|st|avenue|ave|road|rd|boulevard|blvd|place|pl|lane|ln|drive|dr|broadway|way)\b/i;
     const preciseAddress = parts.find(part => !descriptive.test(part) && !/^[a-z]/.test(part) && street.test(part) && (
       /^\d+(?:-\d+)?[A-Z]?\s+/i.test(part) || /\s+(?:&|and)\s+/i.test(part) ||
       (/\d/.test(part) && /\b(street|st|avenue|ave|road|rd|boulevard|blvd|place|pl|lane|ln|drive|dr|way)\.?$/i.test(part))
     ));
     if (preciseAddress) {
-      // Keep locality fragments, but never prepend the venue that Google may not recognize.
       const districts = parts.filter((part, index) => part !== preciseAddress &&
-        (index > 0 || /^(Manhattan|Brooklyn|Queens|Bronx|The Bronx|Staten Island)$/i.test(part)) &&
-        neighborhood.test(part) && !street.test(part) && !/\d/.test(part) && !descriptive.test(part));
-      return `${[preciseAddress, ...districts].join(", ")}, New York City`;
+        (index > 0 || borough.test(part) || areaNames.includes(part.toLowerCase())) &&
+        isDistrict(part));
+      if (districts.length) return `${[preciseAddress, ...districts].join(", ")}, New York City`;
+      const localLandmark = area && parts.find(part => part !== preciseAddress &&
+        !/^[a-z]/.test(part) && landmark.test(part) && !descriptive.test(part));
+      const query = localLandmark ? `${localLandmark}, ${preciseAddress}` : withArea(preciseAddress);
+      return `${query}, New York City`;
     }
   }
   const locations = parts.flatMap((part, index) => {
@@ -54,12 +71,27 @@ export function mapQuery(place: string, options: { preferAddress?: boolean } = {
     }
     return !/^[a-z]/.test(part) && !descriptive.test(part) && address.test(part) ? [part] : [];
   });
-  return `${locations.join(", ")}, New York City`;
+  const [first] = locations;
+  const addressOnly = locations.length === 1 && (/^\d+(?:-\d+)?[A-Z]?$/i.test(first) || (street.test(first) && !landmark.test(first)));
+  const districts = area && addressOnly && !categoryStop ? parts.slice(1).filter(isDistrict) : [];
+  const query = addressOnly && !districts.length ? withArea(first) : [...locations, ...districts].join(", ");
+  return `${query}, New York City`;
 }
-export function journeyRoute(journey: Pick<Journey, "id" | "stops">) {
-  const places = [...journey.stops].sort((a, b) => a.position - b.position).map(stop =>
-    routeAnchors[journey.id]?.[stop.position] ?? stop.place).map(place => mapQuery(place))
-    .filter(query => specificMapPlace(query.replace(/, New York City$/, "")));
+type MapJourney = Pick<Journey, "id" | "stops"> & Partial<Pick<Journey, "area">>;
+
+export function journeyMapQueries(journey: MapJourney) {
+  const stops = [...journey.stops].sort((a, b) => a.position - b.position);
+  const areas = journey.area?.split("→").map(area => area.trim()).filter(Boolean) ?? [];
+  const anchors = routeAnchors[journey.id];
+  return stops.map((stop, index) => {
+    // Keep the complete route for journeys with manually verified anchors.
+    const area = index > 0 && index === stops.length - 1 ? areas.at(-1) : areas[0];
+    return { position: stop.position, query: mapQuery(anchors?.[stop.position] ?? stop.place, { area: anchors ? undefined : area }) };
+  }).filter(({ query }) => specificMapPlace(query.replace(/, New York City$/, "")));
+}
+
+export function journeyRoute(journey: MapJourney) {
+  const places = journeyMapQueries(journey).map(({ query }) => query);
   const parameters = new URLSearchParams({ api: "1", travelmode: "walking" });
   if (places.length) {
     parameters.set("origin", places[0]); parameters.set("destination", places[places.length - 1]);

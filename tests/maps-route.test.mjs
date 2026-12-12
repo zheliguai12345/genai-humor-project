@@ -4,6 +4,7 @@ import React from 'react';
 import * as jsx from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { journeyRoute, mapQuery, routeEmbedUrl, specificMapPlace } from '../utils/journeys/maps.ts';
+import editorialSamples from '../utils/journeys/editorial-samples.json' with { type: 'json' };
 import { moduleLoader } from './helpers/module-loader.mjs';
 
 const journey = { id: 'local-test', title: 'A short walk', stops: [
@@ -35,6 +36,37 @@ test('both route URLs use clean queries while the source place copy stays intact
   assert.equal(embed.searchParams.get('origin'), full.searchParams.get('origin'));
   assert.equal(embed.searchParams.get('destination'), mapQuery("Faicco's Italian Specialties, 260 Bleecker St"));
   assert.equal(original, "The High Line at 14th Street, looking toward the old meatpackers' cold storage");
+});
+test('street addresses keep a local landmark or get the correct stop area', () => {
+  const area = 'Astoria, Queens';
+  const localPark = 'Astoria Park, 19 19th St';
+  assert.equal(mapQuery(localPark, { area }), 'Astoria Park, 19 19th St, New York City');
+  assert.equal(mapQuery('19', { area }), '19, Astoria, Queens, New York City');
+  assert.equal(mapQuery('19 19th St', { area }), '19 19th St, Astoria, Queens, New York City');
+  assert.equal(mapQuery('19 19th St Astoria', { area }), '19 19th St Astoria, New York City');
+  assert.equal(mapQuery('19 19th St, Queens', { area }), '19 19th St, Queens, New York City');
+  assert.equal(mapQuery('Any deli on 19th St', { area: 'Astoria' }), '19th St, Astoria, New York City');
+  assert.equal(mapQuery('Pearl Street, Lower Manhattan', { area: 'Financial District' }), 'Pearl Street, Lower Manhattan, New York City');
+  assert.equal(mapQuery('Steinway Street, between 25th Ave & 28th Ave', { area }), 'Steinway Street, Astoria, Queens, New York City');
+  assert.equal(mapQuery('Astoria Park', { area }), 'Astoria Park, New York City');
+
+  const route = journeyRoute({ id: 'two-areas', area: 'Long Island City → Greenpoint', stops: [
+    { position: 4, place: '160 Huron St' },
+    { position: 2, place: '45-30 23rd St' },
+    { position: 1, place: '4-09 47th Rd' },
+    { position: 3, place: '11th St & 53rd Ave, Queens' },
+  ] });
+  assert.deepEqual(route.places, [
+    '4-09 47th Rd, Long Island City, New York City',
+    '45-30 23rd St, Long Island City, New York City',
+    '11th St & 53rd Ave, Queens, New York City',
+    '160 Huron St, Greenpoint, New York City',
+  ]);
+  const astoria = journeyRoute({ id: 'astoria', area, stops: [
+    { position: 1, place: '25-14 Steinway St' }, { position: 4, place: localPark },
+  ] });
+  assert.equal(new URL(astoria.fullUrl).searchParams.get('destination'), mapQuery(localPark, { area }));
+  assert.equal(new URL(routeEmbedUrl(astoria.places, 'isolated-key')).searchParams.get('destination'), mapQuery(localPark, { area }));
 });
 test('Any/A category stops map only to the street and neighborhood, including in both route URLs', () => {
   for (const [place, expected] of [
@@ -108,6 +140,22 @@ test('editorial map anchors resolve ambient seed stops without rewriting their s
   assert.equal(routeEmbedUrl(journeyRoute(seed).places, undefined), null);
   assert.equal(routeEmbedUrl(['Greene Street'], 'isolated-key'), null);
 });
+test('both editorial journeys with verified anchors retain their complete previous routes', () => {
+  for (const [slug, id, expected] of [
+    ['museum', 'e15e0000-0000-4000-8000-000000000001', [
+      'Greene Street & Canal Street', 'Greene Street & Grand Street', 'Canal Street',
+      '13 Doyers Street', 'Mulberry & Bayard St',
+    ]],
+    ['billionaire', 'e15e0000-0000-4000-8000-000000000004', [
+      'Fifth Ave & 105th St, Central Park', 'Fifth Avenue & East 82nd Street',
+      '1000 Fifth Ave', '1000 Madison Ave', 'The Plaza, Grand Army Plaza',
+    ]],
+  ]) {
+    const { area, stops } = editorialSamples.find(sample => sample.slug === slug);
+    const route = journeyRoute({ id, area, stops: stops.map((stop, index) => ({ ...stop, position: index + 1 })) });
+    assert.deepEqual(route.places, expected.map(query => `${query}, New York City`));
+  }
+});
 test('missing embed key keeps the full route link and renders no iframe', async () => {
   const { RouteMap } = await moduleLoader('app/components/route-map.tsx', { 'react/jsx-runtime': jsx }, {});
   const html = renderToStaticMarkup(React.createElement(RouteMap, { journey }));
@@ -118,9 +166,13 @@ test('Friendly route uses the searchable cross street instead of an unrecognized
     {position:2,place:'Any bodega on 48th Ave, Sunnyside'},
     {position:3,place:'49th Avenue Viaduct, 49th Ave & 21st St'},
     {position:4,place:'Gantry Plaza State Park, 4-09 47th Rd'}];
-  const route=journeyRoute({id:'6403573b-eb79-4d9b-915a-fc188ca15133',stops});
-  assert.equal(route.places.length,4);
-  assert.equal(route.places[2],'49th Ave & 21st St, Queens, New York City');
+  const route=journeyRoute({id:'6403573b-eb79-4d9b-915a-fc188ca15133',area:'Sunnyside → Long Island City',stops});
+  assert.deepEqual(route.places,[
+    'Queens Blvd & 46th St, Queens, New York City',
+    '48th Ave, Sunnyside, New York City',
+    '49th Ave & 21st St, Queens, New York City',
+    '4-09 47th Rd, New York City',
+  ]);
   for(const url of [route.fullUrl,routeEmbedUrl(route.places,'isolated-key')]) {
     assert.equal(new URL(url).searchParams.get('origin'),'Queens Blvd & 46th St, Queens, New York City');
     assert.equal(new URL(url).searchParams.get('waypoints'),'48th Ave, Sunnyside, New York City|49th Ave & 21st St, Queens, New York City');
