@@ -7,7 +7,7 @@ async function loadThemeService(client, warnings) {
     console: { warn: message => warnings.push(message) },
     './server': { createClient() {} },
     '@supabase/supabase-js': { createClient: () => client },
-    '../ai/gemini': { configuredModel() {}, generateJourneyText() {} },
+    '../ai/gemini': { configuredModel() {}, configuredFallbackModel() {}, generateJourneyText() {} },
     '../ai/unsplash': { searchJourneyImages() {}, trackPublishedPhoto() {} },
   });
 }
