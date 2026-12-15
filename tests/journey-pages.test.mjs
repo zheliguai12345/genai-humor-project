@@ -12,6 +12,7 @@ function dependencies({signedIn=false,own=false,published=false,cover=false}={})
     'react/jsx-runtime':jsx,react:{cache:f=>f},'next/navigation':{redirect,notFound},
     '@/utils/supabase/server':{getOptionalUser:async()=>signedIn?{id:'authenticated-owner'}:null},
     '@/utils/supabase/journeys':{
+      getCreateThemes:async()=>{events.push('themes');return [{title:'From the database',line:'Go north.'}];},
       getGenerationQuota:async()=>{events.push('quota');return {remaining:10};},
       getOwnDraft:async requested=>{events.push('draft');return own?{id:requested,status:'draft',title:'Private title'}:null;},
       getPublishedJourney:async requested=>published?{id:requested,status:'published',title:'Published title',hook:'A short hook',cover_image:cover?{url:'https://images.unsplash.com/metadata-cover'}:null}:null,
@@ -30,6 +31,15 @@ test('anonymous Create and Preview pages redirect before reading quota or privat
   const preview=await moduleLoader('app/preview/[id]/page.tsx',d.deps);
   await assert.rejects(preview.default({params:Promise.resolve({id})}),e=>e.redirect===`/signin?next=${encodeURIComponent(`/preview/${id}`)}`);
   assert.deepEqual(d.events,[]);
+});
+test('signed-in Create passes database themes and quota to the form',async()=>{
+  const d=dependencies({signedIn:true});
+  const create=await moduleLoader('app/create/page.tsx',d.deps);
+  const rendered=await create.default();
+  const form=rendered.props.children[1];
+  assert.deepEqual(form.props.themes,[{title:'From the database',line:'Go north.'}]);
+  assert.equal(form.props.initialQuota.remaining,10);
+  assert.deepEqual(d.events,['quota','themes']);
 });
 test('another user’s draft is not rendered, while the owner can preview it',async()=>{
   const other=dependencies({signedIn:true});
