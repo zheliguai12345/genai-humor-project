@@ -1,6 +1,7 @@
 import "server-only";
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { createClient } from "./server";
+import { THEMES, type Theme } from "../journeys/themes";
 import { configuredModel, generateJourneyText } from "../ai/gemini";
 import { generationTelemetry } from "../ai/generation-telemetry";
 import { bestEffort, promptHash, writeObservation } from "../ai/observability";
@@ -23,6 +24,20 @@ function journeyClient() {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }
+export async function getCreateThemes(): Promise<Theme[]> {
+  try {
+    const { data, error } = await journeyClient().from("terms").select("term,description")
+      .eq("kind", "theme").eq("is_active", true).order("sort_order").order("term");
+    if (!error && data?.length) {
+      return data.map(row => ({ title: row.term, line: row.description ?? "" }));
+    }
+    console.warn(error ? "Unable to read Create-page themes. Using the fallback." : "No active Create-page themes. Using the fallback.");
+  } catch {
+    console.warn("Unable to read Create-page themes. Using the fallback.");
+  }
+  return THEMES;
+}
+
 async function requireUser() {
   const auth = await createClient();
   const { data: { user }, error } = await auth.auth.getUser();

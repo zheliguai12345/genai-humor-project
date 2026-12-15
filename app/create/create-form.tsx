@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { TIMES, BUDGETS, VIBES, type GenerationInput, type GenerationProgress } from "@/utils/journeys/types";
-import { THEMES } from "@/utils/journeys/themes";
+import { themeIdea, truncateWildIdea, WILD_IDEA_LIMIT, type Theme } from "@/utils/journeys/themes";
 import { requestGeneration } from "@/utils/journeys/generation-stream";
 import { resetLabel, type GenerationQuota } from "@/utils/journeys/presentation";
 
@@ -10,7 +10,7 @@ const stages: Record<GenerationProgress["stage"], string> = {
   model: "Inventing your day…", validation: "Checking the route…", retry: "Refining the journey…", photos: "Finding photographs…", saving: "Saving your private draft…", provider_retry: "The city is busy. Trying again…", fallback: "Busy right now — trying a faster model…",
 };
 const labels: Record<string, string> = { history: "History", art: "Art", absurd: "Absurd", quiet: "Quiet", food: "Food", night: "Night", "luxury-on-a-budget": "Luxury on a budget", solo: "Solo" };
-export function CreateForm({ initialQuota }: { initialQuota: GenerationQuota }) {
+export function CreateForm({ initialQuota, themes }: { initialQuota: GenerationQuota; themes: Theme[] }) {
   const [time, setTime] = useState<GenerationInput["time"]>("afternoon");
   const [budget, setBudget] = useState<GenerationInput["budget"]>("under $25");
   const [vibes, setVibes] = useState<GenerationInput["vibes"]>([]);
@@ -38,10 +38,10 @@ export function CreateForm({ initialQuota }: { initialQuota: GenerationQuota }) 
     });
   }
   return <form onSubmit={generate} className="create-form" aria-busy={pending}>
-    <div className="idea-label"><label htmlFor="wild-idea" className="sr-only">Your wild idea</label><span id="idea-count">{Array.from(idea).length} / 200</span></div>
-    <textarea id="wild-idea" name="wild_idea" placeholder="A day in New York where…" rows={3} value={idea} disabled={pending} aria-describedby="idea-count" onChange={e => setIdea(Array.from(e.target.value).slice(0, 200).join(""))} />
-    <div className="theme-tags" aria-label="Starting themes">{THEMES.map(theme => {
-      const text = `${theme.title} — ${theme.line}`;
+    <div className="idea-label"><label htmlFor="wild-idea" className="sr-only">Your wild idea</label><span id="idea-count">{Array.from(idea).length} / {WILD_IDEA_LIMIT}</span></div>
+    <textarea id="wild-idea" name="wild_idea" placeholder="A day in New York where…" rows={3} value={idea} disabled={pending} aria-describedby="idea-count" onChange={e => setIdea(truncateWildIdea(e.target.value))} />
+    <div className="theme-tags" aria-label="Starting themes">{themes.map(theme => {
+      const text = themeIdea(theme);
       return <button key={theme.title} type="button" aria-pressed={idea === text} disabled={pending} onClick={() => setIdea(text)}>{theme.title}</button>;
     })}</div>
     <details className="generation-options"><summary>Options</summary><div>
